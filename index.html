@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d0f14">
+<title>שליטה בפס לדים</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0d0f14;--card:#171a22;--ink:#f2f3f7;--mute:#8d93a5;--acc:#ffc46b;--a:1}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;min-height:100vh;display:flex;justify-content:center;-webkit-tap-highlight-color:transparent}
+main{width:100%;max-width:440px;padding:20px 16px 40px;display:flex;flex-direction:column;gap:16px}
+header{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:22px;font-weight:700}
+#status{font-size:14px;color:var(--mute);display:flex;align-items:center;gap:6px}
+#dot{width:9px;height:9px;border-radius:50%;background:#555}
+#dot.on{background:#3ddc84;box-shadow:0 0 8px #3ddc84}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+#connect{background:var(--acc);color:#2a1a00;font-weight:700;font-size:18px;padding:16px;border-radius:16px;min-height:56px}
+#connect.done{background:var(--card);color:var(--ink);font-weight:500;font-size:15px}
+#strip{height:18px;border-radius:9px;background:#222;transition:background .3s,box-shadow .3s,opacity .3s}
+#strip.lit{background:#fff3d6;box-shadow:0 0 24px 4px rgba(255,196,107,.7);opacity:var(--a)}
+#strip.breathe{animation:br 4s ease-in-out infinite}
+#strip.blink{animation:bl 1s steps(1) infinite}
+#strip.candle{animation:cd .9s infinite}
+@keyframes br{50%{opacity:.15}}
+@keyframes bl{50%{opacity:0}}
+@keyframes cd{20%{opacity:.7}40%{opacity:.95}60%{opacity:.6}80%{opacity:.9}}
+#power{width:170px;height:170px;border-radius:50%;align-self:center;background:var(--card);font-size:22px;font-weight:700;display:grid;place-items:center;transition:box-shadow .3s,background .3s;border:3px solid #2a2e3a}
+#power.lit{background:var(--acc);color:#2a1a00;box-shadow:0 0 50px rgba(255,196,107,.6);border-color:transparent}
+section{background:var(--card);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:12px}
+h2{font-size:15px;font-weight:500;color:var(--mute)}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+.row{display:flex;justify-content:space-between;font-size:15px}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.modes button{background:#222632;padding:14px;border-radius:12px;min-height:48px}
+.modes button.sel{background:var(--acc);color:#2a1a00;font-weight:700}
+.dis{opacity:.4;pointer-events:none}
+#msg{font-size:14px;color:#ffb38a;text-align:center;min-height:1em}
+footer{font-size:13px;color:var(--mute);text-align:center}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){#strip{animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>פס הלדים שלי</h1>
+    <div id="status"><span id="dot"></span><span id="stext">לא מחובר</span></div>
+  </header>
+
+  <button id="connect">התחבר בבלוטות'</button>
+  <div id="msg"></div>
+  <div id="strip"></div>
+
+  <div id="controls" class="dis" style="display:flex;flex-direction:column;gap:16px">
+    <button id="power" aria-label="הדלקה וכיבוי">כבוי</button>
+
+    <section>
+      <div class="row"><h2>בהירות</h2><span id="lvl">70%</span></div>
+      <input type="range" id="bright" min="5" max="100" value="70">
+    </section>
+
+    <section>
+      <h2>מצב</h2>
+      <div class="modes" id="modes"></div>
+    </section>
+  </div>
+
+  <footer>עובד ב-Chrome באנדרואיד ובמחשב. באייפון: דרך הדפדפן Bluefy.</footer>
+</main>
+
+<script>
+{
+const SVC = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const RX  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';  // phone -> board
+const TX  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';  // board -> phone
+const MODES = [[1,'אור קבוע'],[2,'נשימה'],[3,'הבהוב'],[4,'נר']];
+const FX = {2:'breathe',3:'blink',4:'candle'};
+const $ = id => document.getElementById(id);
+
+let dev = null, rx = null, queue = Promise.resolve();
+const st = {on:false, mode:1, level:70};
+
+$('modes').innerHTML = MODES.map(([n,t]) => `<button data-m="${n}">${t}</button>`).join('');
+
+function paint(){
+  $('power').classList.toggle('lit', st.on);
+  $('power').textContent = st.on ? 'דולק' : 'כבוי';
+  $('lvl').textContent = st.level + '%';
+  $('bright').value = st.level;
+  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('sel', +b.dataset.m === st.mode));
+  const s = $('strip');
+  s.className = st.on ? 'lit ' + (FX[st.mode] || '') : '';
+  s.style.setProperty('--a', 0.25 + 0.75 * st.level / 100);
+}
+
+function send(cmd){
+  if (!rx) return;
+  const data = new TextEncoder().encode(cmd + '\n');
+  queue = queue.then(() => (rx.writeValueWithoutResponse ? rx.writeValueWithoutResponse(data) : rx.writeValue(data)))
+               .catch(e => console.warn(e));
+}
+
+let tmr = null, pending = null;
+function sendSoon(cmd){            // limit how fast we send while dragging
+  pending = cmd;
+  if (tmr) return;
+  tmr = setTimeout(() => { tmr = null; send(pending); }, 90);
+}
+
+function onData(e){
+  const p = new TextDecoder().decode(e.target.value).trim().split(/\s+/);
+  if (p[0] === 'S' && p.length >= 4){
+    st.on = p[1] === '1'; st.mode = +p[2]; st.level = +p[3];
+    paint();
+  }
+}
+
+function setConnected(ok){
+  $('dot').classList.toggle('on', ok);
+  $('stext').textContent = ok ? 'מחובר' : 'לא מחובר';
+  $('controls').classList.toggle('dis', !ok);
+  $('connect').classList.toggle('done', ok);
+  $('connect').textContent = ok ? 'התנתק' : "התחבר בבלוטות'";
+}
+
+async function connect(){
+  $('msg').textContent = '';
+  if (!navigator.bluetooth){
+    $('msg').textContent = "הדפדפן הזה לא תומך בבלוטות'. באנדרואיד פתח ב-Chrome, באייפון בדפדפן Bluefy.";
+    return;
+  }
+  try{
+    dev = await navigator.bluetooth.requestDevice({filters:[{services:[SVC]},{namePrefix:'LED'}], optionalServices:[SVC]});
+    dev.addEventListener('gattserverdisconnected', () => { rx = null; setConnected(false); });
+    $('stext').textContent = 'מתחבר...';
+    const server = await dev.gatt.connect();
+    const svc = await server.getPrimaryService(SVC);
+    rx = await svc.getCharacteristic(RX);
+    const tx = await svc.getCharacteristic(TX);
+    await tx.startNotifications();
+    tx.addEventListener('characteristicvaluechanged', onData);
+    setConnected(true);
+    send('?');
+  }catch(e){
+    setConnected(false);
+    if (e.name !== 'NotFoundError') $('msg').textContent = 'החיבור נכשל: ' + e.message;
+  }
+}
+
+$('connect').addEventListener('click', () => {
+  if (dev && dev.gatt.connected) dev.gatt.disconnect(); else connect();
+});
+$('power').addEventListener('click', () => { st.on = !st.on; paint(); send(st.on ? 'ON' : 'OFF'); });
+$('bright').addEventListener('input', e => { st.level = +e.target.value; paint(); sendSoon('L ' + st.level); });
+$('bright').addEventListener('change', e => send('L ' + e.target.value));
+$('modes').addEventListener('click', e => {
+  const m = +e.target.dataset.m; if (!m) return;
+  st.mode = m; st.on = true; paint(); send('M ' + m);
+});
+
+paint();
+}
+</script>
+</body>
+</html>
