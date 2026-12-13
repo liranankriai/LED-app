@@ -39,6 +39,13 @@ input[type=range]{width:100%;accent-color:var(--acc);height:32px}
 .modes button.sel{background:var(--acc);color:#2a1a00;font-weight:700}
 .dis{opacity:.4;pointer-events:none}
 #msg{font-size:14px;color:#ffb38a;text-align:center;min-height:1em}
+#batt{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:16px;padding:12px 16px}
+#bicon{position:relative;width:44px;height:22px;border:2px solid var(--mute);border-radius:5px;flex:none}
+#bicon::after{content:'';position:absolute;left:100%;top:5px;width:4px;height:8px;background:var(--mute);border-radius:0 2px 2px 0}
+#bfill{position:absolute;inset:2px auto 2px 2px;border-radius:2px;background:#3ddc84;width:0}
+#btext{font-size:15px}#bsub{font-size:13px;color:var(--mute)}
+#low{display:none;background:#5a1d14;color:#ffd2c4;border-radius:12px;padding:12px 14px;font-size:15px;text-align:center}
+#low.show{display:block}
 footer{font-size:13px;color:var(--mute);text-align:center}
 button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 @media (prefers-reduced-motion:reduce){#strip{animation:none!important}}
@@ -53,6 +60,8 @@ button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 
   <button id="connect">התחבר בבלוטות'</button>
   <div id="msg"></div>
+  <div id="batt" class="dis"><div id="bicon" dir="ltr"><div id="bfill"></div></div><div><div id="btext">סוללה: --</div><div id="bsub">מתחברים כדי לראות</div></div></div>
+  <div id="low">הסוללה ריקה. יש לחבר את הבקר לטעינה – עד אז אי אפשר להדליק.</div>
   <div id="strip"></div>
 
   <div id="controls" class="dis" style="display:flex;flex-direction:column;gap:16px">
@@ -82,7 +91,8 @@ const FX = {2:'breathe',3:'blink',4:'candle'};
 const $ = id => document.getElementById(id);
 
 let dev = null, rx = null, queue = Promise.resolve();
-const st = {on:false, mode:1, level:70};
+const st = {on:false, mode:1, level:70, pct:null, mv:0, low:false, usb:false};
+let rxBuf = '';
 
 $('modes').innerHTML = MODES.map(([n,t]) => `<button data-m="${n}">${t}</button>`).join('');
 
@@ -95,6 +105,16 @@ function paint(){
   const s = $('strip');
   s.className = st.on ? 'lit ' + (FX[st.mode] || '') : '';
   s.style.setProperty('--a', 0.25 + 0.75 * st.level / 100);
+  if (st.pct !== null){
+    $('batt').classList.remove('dis');
+    $('btext').textContent = 'סוללה: ' + st.pct + '%';
+    $('bsub').textContent = (st.mv/1000).toFixed(2) + 'V' + (st.usb ? ' · בטעינה (האחוז מוצג גבוה בזמן טעינה)' : '');
+    $('bfill').style.width = Math.max(2, st.pct * 0.36) + 'px';
+    $('bfill').style.background = st.pct <= 15 ? '#ff5a3c' : st.pct <= 35 ? '#ffc46b' : '#3ddc84';
+  }
+  $('low').classList.toggle('show', st.low);
+  $('power').disabled = st.low;
+  $('power').style.opacity = st.low ? .4 : 1;
 }
 
 function send(cmd){
@@ -112,11 +132,18 @@ function sendSoon(cmd){            // limit how fast we send while dragging
 }
 
 function onData(e){
-  const p = new TextDecoder().decode(e.target.value).trim().split(/\s+/);
-  if (p[0] === 'S' && p.length >= 4){
-    st.on = p[1] === '1'; st.mode = +p[2]; st.level = +p[3];
-    paint();
+  rxBuf += new TextDecoder().decode(e.target.value);   // a message may arrive in pieces
+  let i;
+  while ((i = rxBuf.indexOf('\n')) >= 0){
+    const p = rxBuf.slice(0, i).trim().split(/\s+/);
+    rxBuf = rxBuf.slice(i + 1);
+    if (p[0] === 'S' && p.length >= 4){
+      st.on = p[1] === '1'; st.mode = +p[2]; st.level = +p[3];
+      if (p.length >= 8){ st.pct = +p[4]; st.mv = +p[5]; st.low = p[6] === '1'; st.usb = p[7] === '1'; }
+      paint();
+    }
   }
+  if (rxBuf.length > 200) rxBuf = '';
 }
 
 function setConnected(ok){
@@ -143,6 +170,7 @@ async function connect(){
     const tx = await svc.getCharacteristic(TX);
     await tx.startNotifications();
     tx.addEventListener('characteristicvaluechanged', onData);
+    rxBuf = '';
     setConnected(true);
     send('?');
   }catch(e){
