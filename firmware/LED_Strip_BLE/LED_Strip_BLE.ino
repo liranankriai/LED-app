@@ -14,7 +14,7 @@
      light turns off and cannot be turned on again until the battery
      is charged (back above 3.5V). Pressing the button then only
      blinks the small red light on the board 3 times.
-   - Standby: after SLEEP_AFTER_MIN minutes with the light off (no phone
+   - Standby: after SLEEP_AFTER_SEC seconds with the light off (no phone
      connected, no USB cable) the board goes into deep sleep with ALL
      its small lights off. Press the button to wake it - the light
      turns on. With a low battery it sleeps again after 15 seconds.
@@ -36,7 +36,7 @@
 #define BUTTON_PIN      D2          // Push button between D2 and GND
 #define MAX_DUTY        255         // Brightness ceiling 0-255
 #define DEVICE_NAME     "LED-Strip" // Name shown on the phone
-#define SLEEP_AFTER_MIN 2           // Minutes with the light off before deep sleep
+#define SLEEP_AFTER_SEC 30          // Seconds with the light off before deep sleep
 
 #define BATT_EMPTY_V    3.30        // 0%  - and the over-discharge cut-off
 #define BATT_FULL_V     4.20        // 100%
@@ -44,9 +44,10 @@
 #define VBAT_CAL        1.000       // fine-tune: multimeter reading / app reading
 // ===========================================================
 
-#ifndef LED_STATE_ON
-#define LED_STATE_ON 0              // the board's small lights turn on with LOW
-#endif
+// The board's small lights are wired "active low": LOW = on, HIGH = off.
+// (We don't use the board package's LED_STATE_ON - on this board it is reversed.)
+#define BOARD_LED_ON    LOW
+#define BOARD_LED_OFF   HIGH
 #define LOCK_MAGIC      0xB7        // remembers "battery empty" through deep sleep
 
 BLEUart bleuart;   // "Nordic UART" - a simple text channel over Bluetooth
@@ -94,7 +95,8 @@ void setup() {
   btnLast = digitalRead(BUTTON_PIN);
   if (btnLast == LOW) btnLongDone = true;  // ignore release of the wake-up press
 
-  Bluefruit.autoConnLed(true);             // blue light blinks while waiting for a phone
+  Bluefruit.autoConnLed(false);            // we drive the board's lights ourselves
+  boardLightsOff();
   Bluefruit.begin();
   Bluefruit.setTxPower(4);
   Bluefruit.setName(DEVICE_NAME);
@@ -129,6 +131,7 @@ void loop() {
   checkButton();
   checkBattery();
   checkSleep();
+  blueBlink();
 
   unsigned long now = millis();
   bool animated = isOn && mode != 1;
@@ -159,16 +162,22 @@ bool tryTurnOn() {
 void blinkRed(int times) {
   pinMode(LED_RED, OUTPUT);
   for (int i = 0; i < times; i++) {
-    digitalWrite(LED_RED, LED_STATE_ON);  delay(150);
-    digitalWrite(LED_RED, !LED_STATE_ON); delay(150);
+    digitalWrite(LED_RED, BOARD_LED_ON);  delay(150);
+    digitalWrite(LED_RED, BOARD_LED_OFF); delay(150);
   }
 }
 
 void boardLightsOff() {
-  Bluefruit.autoConnLed(false);
-  pinMode(LED_RED, OUTPUT);   digitalWrite(LED_RED,   !LED_STATE_ON);
-  pinMode(LED_GREEN, OUTPUT); digitalWrite(LED_GREEN, !LED_STATE_ON);
-  pinMode(LED_BLUE, OUTPUT);  digitalWrite(LED_BLUE,  !LED_STATE_ON);
+  pinMode(LED_RED, OUTPUT);   digitalWrite(LED_RED,   BOARD_LED_OFF);
+  pinMode(LED_GREEN, OUTPUT); digitalWrite(LED_GREEN, BOARD_LED_OFF);
+  pinMode(LED_BLUE, OUTPUT);  digitalWrite(LED_BLUE,  BOARD_LED_OFF);
+}
+
+// Small blue flash every 2 seconds while awake and waiting for a phone.
+// Off when a phone is connected, and off in deep sleep.
+void blueBlink() {
+  bool on = !Bluefruit.connected() && (millis() % 2000) < 40;
+  digitalWrite(LED_BLUE, on ? BOARD_LED_ON : BOARD_LED_OFF);
 }
 
 // ---------------------------------------------------------------
@@ -226,7 +235,7 @@ void checkSleep() {
     lastActive = millis();
     return;
   }
-  unsigned long limit = lowLock ? 15000UL : SLEEP_AFTER_MIN * 60000UL;
+  unsigned long limit = lowLock ? 15000UL : SLEEP_AFTER_SEC * 1000UL;
   if (millis() - lastActive > limit) goToSleep();
 }
 
